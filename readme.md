@@ -46,10 +46,10 @@ python app.py
 ## 🚀 生产环境部署 (Nginx)
 在公网服务器（如 IP 113.44.149.111）上部署时，推荐使用 Nginx 作为反向代理。
 
-关键配置说明 (HTTP 80 端口)
+## 关键配置说明 (HTTP 80 端口)
 由于项目使用了 WebSocket 和 IP 限流，Nginx 配置必须包含 Upgrade 头和 X-Real-IP 头，否则实时推送和限流功能将失效。
 
-编辑 Nginx 配置文件（例如 /etc/nginx/sites-available/sms）：
+## 编辑 Nginx 配置文件（例如 /etc/nginx/sites-available/sms）：
 
 Nginx
 
@@ -72,87 +72,4 @@ server {
         proxy_set_header Connection "upgrade";
     }
 }
-重启 Nginx 生效：
-
-Bash
-
-sudo nginx -t
-sudo systemctl restart nginx
-📱 iOS 快捷指令配置
-在 iPhone 的“快捷指令 (Shortcuts)” App 中设置“自动化”，实现短信自动转发。
-
-准备 Webhook URL：
-
-在手机或电脑浏览器访问你的网站（如 http://113.44.149.111）。
-
-点击首页的 "Start New Channel"。
-
-复制跳转后的 URL（例如 http://113.44.149.111/c/550e8400-e29b...），这是你的专属接收地址。
-
-创建自动化：
-
-打开 快捷指令 App -> 自动化 -> 创建个人自动化。
-
-触发条件：选择 “信息” -> “当收到信息时” -> 发件人/内容留空（表示转发所有） -> 下一步。
-
-执行操作：搜索并添加 “获取 URL 内容” (Get Contents of URL)。
-
-配置请求参数：
-
-URL: 粘贴第 1 步获取的专属地址。
-
-方法 (Method): 选择 POST。
-
-请求体 (Request Body): 选择 JSON。
-
-添加新字段 (Fields):
-
-sender (文本): 选择变量 "发件人"
-
-text (文本): 选择变量 "信息内容"
-
-time (文本): 选择变量 "当前日期"
-
-完成：
-
-点击下一步，关闭“运行前询问”（非常重要，否则无法自动转发）。
-
-点击完成。
-
-📖 API 文档
-如果你想通过脚本或其他工具发送消息，可以使用以下 API。
-
-发送消息 (POST)
-URL: /c/<channel_uuid>
-
-Method: POST
-
-Content-Type: application/json
-
-请求示例 (Request Body):
-
-JSON
-
-{
-  "sender": "10086",
-  "text": "您的验证码是 123456，请勿泄露。",
-  "time": "2023-10-27 12:00:00"
-}
-响应 (Response):
-
-200 OK: 发送成功
-
-429 Too Many Requests: 触发限流
-
-📝 TODO
-[ ] 增加频道密码保护功能
-
-[ ] 支持 Telegram/钉钉/飞书 转发通知
-
-[ ] 优化移动端卡片样式的深色模式
-
-🤝 贡献
-欢迎提交 Issue 和 Pull Request！
-
-📄 版权
-MIT License
+## 重启 Nginx 生效：
