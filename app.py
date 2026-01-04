@@ -11,6 +11,7 @@ import config_env
 import logging
 import time
 import json
+from functools import wraps
 
 app = Flask(__name__)
 app.config['SECRET_KEY'] = config_env.app_securty_key
@@ -38,12 +39,27 @@ DB_FILE = config_env.dbname
 
 def init_db():
     with sqlite3.connect(DB_FILE) as conn:
+        # 创建 users 表（如果不存在）
         conn.execute('''CREATE TABLE IF NOT EXISTS users 
-                        (uuid TEXT PRIMARY KEY, created_at TIMESTAMP)''')
+                        (uuid TEXT PRIMARY KEY, 
+                         token TEXT,
+                         created_at TIMESTAMP)''')
         conn.execute('''CREATE TABLE IF NOT EXISTS messages 
                         (id INTEGER PRIMARY KEY AUTOINCREMENT, 
                          user_id TEXT, sender TEXT, content TEXT, time TEXT,
                          FOREIGN KEY(user_id) REFERENCES users(uuid))''')
+        
+        # 检查 token 列是否存在，如果不存在则添加
+        cursor = conn.execute("PRAGMA table_info(users)")
+        columns = [column[1] for column in cursor.fetchall()]
+        if 'token' not in columns:
+            conn.execute('ALTER TABLE users ADD COLUMN token TEXT')
+            # 为现有用户生成 token
+            users_without_token = conn.execute("SELECT uuid FROM users WHERE token IS NULL OR token = ''").fetchall()
+            for (user_id,) in users_without_token:
+                new_token = str(uuid.uuid4()).replace('-', '')
+                conn.execute("UPDATE users SET token = ? WHERE uuid = ?", (new_token, user_id))
+        
         conn.commit()
 
 init_db()
@@ -110,11 +126,44 @@ def log_response_info(response):
     
     return response
 
-def add_new_user(user_id):
+# Token 验证装饰器
+def verify_token(f):
+    """Token 验证装饰器"""
+    @wraps(f)
+    def decorated_function(*args, **kwargs):
+        user_id = kwargs.get('user_id')
+        if not user_id:
+            return jsonify({"error": "缺少 user_id"}), 400
+        
+        # 从查询参数或请求头获取 token
+        token = request.args.get('token') or request.headers.get('X-Access-Token')
+        
+        if not token:
+            return jsonify({"error": "缺少访问 Token", "message": "请在 URL 中添加 ?token=xxx 或使用 X-Access-Token 请求头"}), 401
+        
+        # 验证 token
+        with sqlite3.connect(DB_FILE) as conn:
+            user = conn.execute("SELECT uuid FROM users WHERE uuid = ? AND token = ?", 
+                              (user_id, token)).fetchone()
+        
+        if not user:
+            logger.warning(f"Invalid token attempt - user_id: {user_id[:8] if len(user_id) > 8 else user_id}... - IP: {request.environ.get('REMOTE_ADDR', 'unknown')}")
+            return jsonify({"error": "Token 无效或地址不存在"}), 403
+        
+        return f(*args, **kwargs)
+    return decorated_function
+
+def add_new_user(user_id, token):
     with sqlite3.connect(DB_FILE) as conn:
-        conn.execute("INSERT INTO users (uuid, created_at) VALUES (?, ?)", 
-                     (user_id, datetime.datetime.now()))
+        conn.execute("INSERT INTO users (uuid, token, created_at) VALUES (?, ?, ?)", 
+                     (user_id, token, datetime.datetime.now()))
         conn.commit()
+
+def get_user_token(user_id):
+    """获取用户的 token"""
+    with sqlite3.connect(DB_FILE) as conn:
+        result = conn.execute("SELECT token FROM users WHERE uuid = ?", (user_id,)).fetchone()
+        return result[0] if result else None
 
 def save_message(user_id, sender, content, time_str):
     with sqlite3.connect(DB_FILE) as conn:
@@ -133,9 +182,12 @@ def home():
 @app.route('/generate')
 @limiter.limit("5 per hour") 
 def generate():
-    new_id = str(uuid.uuid4()).replace('-', '')[:16] 
-    add_new_user(new_id)
-    return redirect(url_for('unified_handler', user_id=new_id))
+    # 使用完整 UUID（32 位）
+    new_id = str(uuid.uuid4()).replace('-', '')
+    # 生成访问 Token（也是完整 UUID）
+    access_token = str(uuid.uuid4()).replace('-', '')
+    add_new_user(new_id, access_token)
+    return redirect(url_for('unified_handler', user_id=new_id, token=access_token))
     #return redirect(url_for('dashboard', user_id=new_id))
 
 
@@ -174,10 +226,10 @@ DASHBOARD_TEMPLATE = """
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>专属看板 - {{ user_id }}</title>
+    <title>专属看板 - {{ user_id[:8] }}...</title>
     <script src="https://cdn.socket.io/4.7.2/socket.io.min.js"></script>
     <style>
-        :root { --primary: #007AFF; --bg: #F2F2F7; --accent: #FF9500; }
+        :root { --primary: #007AFF; --bg: #F2F2F7; --accent: #FF9500; --danger: #FF3B30; }
         body { font-family: -apple-system, system-ui, sans-serif; background: var(--bg); margin: 0; padding: 20px; display: flex; flex-direction: column; align-items: center; }
         .container { width: 100%; max-width: 500px; }
         
@@ -187,10 +239,16 @@ DASHBOARD_TEMPLATE = """
         .bookmark-text { font-size: 13px; color: #856404; line-height: 1.5; }
         .bookmark-text b { color: #000; }
 
+        /* Token 警告卡片 */
+        .token-warning { background: #FFEBEE; border: 1px solid var(--danger); padding: 15px; border-radius: 12px; margin-bottom: 20px; }
+        .token-warning-title { color: var(--danger); font-weight: bold; font-size: 14px; margin-bottom: 8px; }
+        .token-warning-text { font-size: 12px; color: #C62828; line-height: 1.5; }
+
         .setup-card { background: #fff; padding: 20px; border-radius: 16px; margin-bottom: 20px; box-shadow: 0 4px 12px rgba(0,0,0,0.05); }
         .label { font-size: 11px; color: #888; font-weight: bold; text-transform: uppercase; margin-bottom: 5px; display: flex; justify-content: space-between; }
-        .url-box { background: #f8f8f8; padding: 10px; border-radius: 8px; font-family: monospace; font-size: 13px; margin-bottom: 15px; word-break: break-all; border: 1px solid #eee; color: #333; }
+        .url-box { background: #f8f8f8; padding: 10px; border-radius: 8px; font-family: monospace; font-size: 12px; margin-bottom: 15px; word-break: break-all; border: 1px solid #eee; color: #333; }
         .copy-btn { font-size: 10px; background: #eee; border: none; padding: 2px 6px; border-radius: 4px; cursor: pointer; color: var(--primary); }
+        .token-box { background: #fff3cd; border: 2px solid var(--accent); padding: 12px; border-radius: 8px; font-family: monospace; font-size: 11px; word-break: break-all; color: #856404; font-weight: bold; }
         
         .card { background: white; padding: 15px; border-radius: 12px; box-shadow: 0 2px 5px rgba(0,0,0,0.05); margin-bottom: 10px; animation: fadeIn 0.4s ease; border-left: 4px solid var(--primary); }
         .sender { color: var(--primary); font-weight: bold; font-size: 15px; }
@@ -208,17 +266,30 @@ DASHBOARD_TEMPLATE = """
             </div>
         </div>
 
+        <div class="token-warning">
+            <div class="token-warning-title">🔐 安全提示</div>
+            <div class="token-warning-text">
+                访问 Token 是访问此地址的唯一凭证，请妥善保管，不要泄露给他人！
+            </div>
+        </div>
+
         <div class="setup-card">
             <h3 style="margin:0 0 15px 0">🔒 专属监控配置</h3>
             
             <div class="label">
-                iPhone 填写的 POST 地址
+                访问 Token（请妥善保管）
+                <button class="copy-btn" onclick="copyText('token-box')">复制</button>
+            </div>
+            <div class="token-box" id="token-box">{{ token }}</div>
+            
+            <div class="label">
+                iPhone 填写的 POST 地址（包含 Token）
                 <button class="copy-btn" onclick="copyText('post-url')">复制地址</button>
             </div>
             <div class="url-box" id="post-url"></div>
             
             <div class="label">
-                当前专属查看地址 (GET)
+                当前专属查看地址 (GET，包含 Token)
                 <button class="copy-btn" onclick="copyText('get-url')">复制地址</button>
             </div>
             <div class="url-box" id="get-url"></div>
@@ -240,13 +311,14 @@ DASHBOARD_TEMPLATE = """
 
     <script>
         const user_id = "{{ user_id }}";
+        const token = "{{ token }}";
         const base = window.location.origin;
-        document.getElementById('post-url').innerText = base + "/sms/" + user_id;
+        document.getElementById('post-url').innerText = base + "/sms/" + user_id + "?token=" + token;
         document.getElementById('get-url').innerText = window.location.href;
 
         function copyText(id) {
             const text = document.getElementById(id).innerText;
-            navigator.clipboard.writeText(text).then(() => alert('地址已复制'));
+            navigator.clipboard.writeText(text).then(() => alert('已复制到剪贴板'));
         }
 
         const socket = io();
@@ -255,7 +327,6 @@ DASHBOARD_TEMPLATE = """
         });
 
         socket.on('new_sms', function(data) {
-            // 如果是第一条短信，清空等待提示
             const emptyTip = document.querySelector('#list p');
             if (emptyTip) emptyTip.remove();
 
@@ -275,19 +346,18 @@ DASHBOARD_TEMPLATE = """
 @app.route('/sms/<user_id>', methods=['POST'])
 @app.route('/<user_id>', methods=['GET', 'POST']) # 这里必须包含 GET
 @limiter.limit("30 per minute") 
+@verify_token  # 添加 token 验证
 def unified_handler(user_id):
-    # 1. 验证用户是否存在
-    with sqlite3.connect(DB_FILE) as conn:
-        user = conn.execute("SELECT uuid FROM users WHERE uuid = ?", (user_id,)).fetchone()
-    if not user:
-        return "地址无效或已过期", 404
-
+    # Token 验证已在装饰器中完成
+    
     # 2. 如果是 GET 请求：返回看板页面 (原 dashboard 逻辑)
     if request.method == 'GET':
+        # 从 URL 获取 token 传递给模板
+        token = request.args.get('token', '')
         with sqlite3.connect(DB_FILE) as conn:
             cursor = conn.execute("SELECT sender, content, time FROM messages WHERE user_id = ? ORDER BY id DESC", (user_id,))
             history = [{"sender": r[0], "content": r[1], "time": r[2]} for r in cursor.fetchall()]
-        return render_template_string(DASHBOARD_TEMPLATE, user_id=user_id, history=history)
+        return render_template_string(DASHBOARD_TEMPLATE, user_id=user_id, token=token, history=history)
 
     # 3. 如果是 POST 请求：保存短信 (原 receive_sms 逻辑)
     data = request.json
