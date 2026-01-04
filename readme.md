@@ -24,6 +24,7 @@ Bash
 
 git clone https://github.com/fanxiaolongx-max/sms.git
 cd sms
+
 3. 安装依赖
 建议使用虚拟环境（Virtualenv）：
 
