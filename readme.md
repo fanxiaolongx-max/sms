@@ -1,119 +1,158 @@
-# 📱 iPhone SMS Webhook Forwarder
+# 📨 iPhone SMS Webhook Forwarder
 
-一个轻量级、实时的 HTTP 请求接收与展示工具。主要用于配合 iOS 快捷指令（Shortcuts），将 iPhone 接收到的短信实时转发到你的私有网页看板上。
+[![Python](https://img.shields.io/badge/Python-3.8%2B-blue?logo=python)](https://www.python.org/)
+[![Flask](https://img.shields.io/badge/Flask-SocketIO-lightgrey?logo=flask)](https://flask-socketio.readthedocs.io/)
+[![License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-基于 Python Flask 和 Socket.IO 构建，支持实时更新，无需刷新页面。
+一个轻量级、实时的短信转发看板。配合 **iOS 快捷指令 (Shortcuts)** 自动化，将 iPhone 接收到的短信实时推送到你的私有网页上。
 
-✨ 核心功能
-⚡️ 实时推送：利用 WebSocket 技术，短信到达服务器后，网页端毫秒级显示，无需手动刷新。
+## ✨ 核心功能
 
-🛡️ 隐私频道：每个用户/设备分配独立的 UUID 频道 (/c/<uuid>)，数据互不干扰。
+- **⚡️ 实时推送**：基于 **WebSocket (Socket.IO)**，短信到达服务器毫秒级显示，无需手动刷新网页。
+- **🛡️ 隐私频道**：自动生成 UUID 独立频道 (`/c/<uuid>`)，不同用户的消息互不干扰。
+- **💾 数据持久化**：内置 SQLite 数据库，服务重启后历史短信不丢失。
+- **🚦 安全限流**：集成 `Flask-Limiter`，防止恶意请求攻击。
+- **📱 移动端适配**：响应式 UI 设计，完美适配手机与桌面端。
 
-💾 持久化存储：使用 SQLite 数据库自动保存所有请求记录，防止数据丢失。
+---
 
-🔍 详细信息：记录请求的时间、来源 IP、HTTP 头信息及完整内容。
+## 🛠️ 快速开始 (Quick Start)
 
-🚦 安全限流：内置 API 速率限制，防止恶意请求攻击。
+### 1. 环境准备
+确保服务器已安装 `Python 3.8` 或更高版本。
 
-🛠️ 安装与运行
-1. 环境准备
-确保服务器已安装 Python 3.8+。
+### 2. 安装与运行
+建议使用虚拟环境运行本项目：
 
-2. 下载代码
-Bash
 
-git clone https://github.com/fanxiaolongx-max/sms.git
+# 1. 下载代码
+git clone [https://github.com/fanxiaolongx-max/sms.git](https://github.com/fanxiaolongx-max/sms.git)
 cd sms
 
-3. 安装依赖
-建议使用虚拟环境（Virtualenv）：
-
-Bash
-
-# 创建虚拟环境
+# 2. 创建并激活虚拟环境
 python3 -m venv venv
-source venv/bin/activate
+source venv/bin/activate  # Linux/macOS
+# venv\Scripts\activate   # Windows
 
-# 安装依赖包
+# 3. 安装依赖
 pip install flask flask-socketio eventlet flask-limiter
-4. 运行服务
-可以直接运行 Python 脚本启动服务（默认监听 5000 端口）：
 
-Bash
-
+# 4. 运行服务
 python app.py
+
+
 启动成功后，访问 http://127.0.0.1:5000 即可看到首页。
 
-🚀 Nginx 部署配置 (HTTP 80 端口)
-由于你选择了不使用 HTTPS，直接监听 80 端口，请使用以下精简配置。
+## 🚀 生产环境部署 (Nginx)
+在公网服务器（如 IP 113.44.149.111）上部署时，推荐使用 Nginx 作为反向代理。
 
-⚠️ 注意：虽然我们要精简配置，但为了让 Flask 应用获取到真实的客户端 IP（用于日志和限流），必须保留 proxy_set_header 这几行，否则所有请求的来源 IP 都会变成 127.0.0.1。
+关键配置说明 (HTTP 80 端口)
+由于项目使用了 WebSocket 和 IP 限流，Nginx 配置必须包含 Upgrade 头和 X-Real-IP 头，否则实时推送和限流功能将失效。
 
 编辑 Nginx 配置文件（例如 /etc/nginx/sites-available/sms）：
 
 Nginx
 
 server {
-    # 1. 监听 80 端口 (HTTP)
     listen 80;
-    
-    # 2. 填写你的服务器 IP 或域名
-    server_name 113.44.149.111; 
+    server_name 113.44.149.111; # 替换为你的服务器 IP 或域名
 
     location / {
-        # 3. 转发到本地 Flask 应用端口
-        proxy_pass http://127.0.0.1:5000;
+        # 1. 转发到 Python 应用
+        proxy_pass [http://127.0.0.1:5000](http://127.0.0.1:5000);
 
-        # 4. 关键配置：传递真实 IP 和 WebSocket 协议支持
+        # 2. 传递真实 IP (Flask-Limiter 必须)
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        
-        # WebSocket 支持 (Socket.IO 需要)
+
+        # 3. WebSocket 支持 (Socket.IO 必须)
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection "upgrade";
     }
 }
-修改完成后，重启 Nginx：
+重启 Nginx 生效：
 
 Bash
 
-sudo nginx -t  # 检查配置是否正确
+sudo nginx -t
 sudo systemctl restart nginx
-现在，你可以直接访问 http://113.44.149.111/ 打开首页。
+📱 iOS 快捷指令配置
+在 iPhone 的“快捷指令 (Shortcuts)” App 中设置“自动化”，实现短信自动转发。
 
-📱 iOS 快捷指令设置
-在 iPhone 的“快捷指令”App 中创建一个“自动化”：
+准备 Webhook URL：
 
-触发条件：当收到短信时（包含特定关键词或来自特定发件人）。
+在手机或电脑浏览器访问你的网站（如 http://113.44.149.111）。
 
-执行操作：获取 URL 内容（POST 请求）。
+点击首页的 "Start New Channel"。
 
-URL: http://113.44.149.111/c/<你的频道UUID>
+复制跳转后的 URL（例如 http://113.44.149.111/c/550e8400-e29b...），这是你的专属接收地址。
 
-(在网页首页点击 "Start New Channel" 获取你的专属 URL)
+创建自动化：
 
-方法: POST
+打开 快捷指令 App -> 自动化 -> 创建个人自动化。
 
-请求体: JSON
+触发条件：选择 “信息” -> “当收到信息时” -> 发件人/内容留空（表示转发所有） -> 下一步。
 
-字段:
+执行操作：搜索并添加 “获取 URL 内容” (Get Contents of URL)。
 
-sender: 选“发件人”
+配置请求参数：
 
-text: 选“短信内容”
+URL: 粘贴第 1 步获取的专属地址。
 
-time: 选“当前日期”
+方法 (Method): 选择 POST。
 
-📂 项目结构
-app.py: 核心应用程序代码，包含路由、SocketIO 逻辑和数据库操作。
+请求体 (Request Body): 选择 JSON。
 
-requests.db: SQLite 数据库文件（自动生成），存储所有历史短信。
+添加新字段 (Fields):
 
-templates/: (如果存在) 存放 HTML 模板文件。
+sender (文本): 选择变量 "发件人"
 
-❓ 常见问题
-Q: 为什么首页打不开？ A: 请检查是否误用了 https://。当前的配置仅支持 http://。请确保浏览器地址栏是 http://113.44.149.111/。
+text (文本): 选择变量 "信息内容"
 
-Q: Socket.IO 连接失败？ A: 确保 Nginx 配置中包含了 Upgrade 和 Connection "upgrade" 这两行头信息设置，这是 WebSocket 协议必须的。
+time (文本): 选择变量 "当前日期"
+
+完成：
+
+点击下一步，关闭“运行前询问”（非常重要，否则无法自动转发）。
+
+点击完成。
+
+📖 API 文档
+如果你想通过脚本或其他工具发送消息，可以使用以下 API。
+
+发送消息 (POST)
+URL: /c/<channel_uuid>
+
+Method: POST
+
+Content-Type: application/json
+
+请求示例 (Request Body):
+
+JSON
+
+{
+  "sender": "10086",
+  "text": "您的验证码是 123456，请勿泄露。",
+  "time": "2023-10-27 12:00:00"
+}
+响应 (Response):
+
+200 OK: 发送成功
+
+429 Too Many Requests: 触发限流
+
+📝 TODO
+[ ] 增加频道密码保护功能
+
+[ ] 支持 Telegram/钉钉/飞书 转发通知
+
+[ ] 优化移动端卡片样式的深色模式
+
+🤝 贡献
+欢迎提交 Issue 和 Pull Request！
+
+📄 版权
+MIT License
